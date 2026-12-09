@@ -1,8 +1,8 @@
 # Flutter Offline Transit Routing Engine
 
-A production-grade, fully offline multimodal transit and walking routing application built with Flutter, SQLCipher, SQLite R*Tree, and background Dart isolates.
+A fully offline multimodal transit and walking routing application built with Flutter, SQLCipher, SQLite R*Tree, and background Dart isolates.
 
-Based on the [Flutter Transit Routing Specification](c:/Users/bynoe/Downloads/flutter_transit_routing_specification.md).
+**Live preview:** [web-preview-rose.vercel.app](https://web-preview-rose.vercel.app)
 
 ---
 
