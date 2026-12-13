@@ -1,8 +1,25 @@
 # Flutter Offline Transit Routing Engine
 
-A fully offline multimodal transit and walking routing application built with Flutter, SQLCipher, SQLite R*Tree, and background Dart isolates.
+An offline-first multimodal transit and walking routing app built with Flutter, SQLite with an R*Tree spatial index, and background Dart isolates. Routing runs on the device against a bundled database. Map tiles still need an internet connection, and SQLCipher encryption is implemented but not switched on yet (see [Current status](#current-status)).
 
-**Live preview:** [web-preview-rose.vercel.app](https://web-preview-rose.vercel.app)
+**Live preview:** [web-preview-rose.vercel.app](https://web-preview-rose.vercel.app) is a separate lightweight page (`web-preview/index.html`, Leaflet with plain A* over a small hard-coded station graph). It does not run the Flutter app, the Connection Scan Algorithm, or the signal delay model.
+
+---
+
+## Current status
+
+What works, checked against the code:
+
+- On-device routing with the Connection Scan Algorithm and time-dependent A* (`lib/local_engine/routing/`), the Webster signal delay model, the R*Tree spatial index and the isolate bridge (`Isolate.run`).
+- A BLoC-driven UI with two map controllers: Google Maps and flutter_map (OpenStreetMap).
+- Nine test files under `test/` (routing, spatial index, signal delay, integrity verifier, zeroizer, itinerary filter, bounds, UI golden and widget tests). Run them with `flutter test`.
+
+What is written but not active yet:
+
+- **Database encryption is off.** `lib/main.dart` creates the routing bridge with `isEncrypted: false`, `pubspec.yaml` uses plain `sqlite3_flutter_libs` (no SQLCipher library), and the bundled `assets/database/transit_offline.db` is an unencrypted SQLite file. The key handling, SQLCipher pragmas and PBKDF2 settings in `lib/security/secure_database_manager.dart` only take effect once a SQLCipher build is linked and the database asset is encrypted.
+- **Asset integrity is not checked at startup.** `AssetIntegrityVerifier` is implemented, but `DatabaseDeployer.ensureDatabaseDeployed` only calls it when given an expected HMAC and key. `main.dart` passes neither, and `assets/database/manifest.json` still holds a placeholder HMAC.
+
+Not offline: the Android manifest declares `INTERNET` and `ACCESS_NETWORK_STATE` (map tiles) as well as location permissions.
 
 ---
 
@@ -13,7 +30,7 @@ A fully offline multimodal transit and walking routing application built with Fl
 |                                FRONT-END SUBSYSTEM                                 |
 |  +------------------------------+  +---------------------------------------------+ |
 |  |  Interactive Map Controller  |  | Persistent Multi-Snap Bottom Sheet          | |
-|  |  (Google Maps / MapLibre)    |  | (Search, Filters, Itinerary Timeline)       | |
+|  |  (Google Maps / flutter_map) |  | (Search, Filters, Itinerary Timeline)       | |
 |  +--------------+---------------+  +----------------------+----------------------+ |
 |                 |                                         |                        |
 |                 +-------------------+---------------------+                        |
@@ -37,8 +54,8 @@ A fully offline multimodal transit and walking routing application built with Fl
 |  |                                       |                                       | |
 |  |                                       v                                       | |
 |  |                     +-----------------------------------+                     | |
-|  |                     |  Encrypted Local SQLite Database  |                     | |
-|  |                     |  (Pre-bundled Asset, SQLCipher)   |                     | |
+|  |                     |  Local SQLite Database (bundled)  |                     | |
+|  |                     |  (Pre-bundled Asset, unencrypted) |                     | |
 |  |                     |  - GTFS Stops, Routes, Trips      |                     | |
 |  |                     |  - R*Tree Spatial Indices         |                     | |
 |  |                     |  - Signal Cycle & Timing Matrices |                     | |
@@ -49,10 +66,10 @@ A fully offline multimodal transit and walking routing application built with Fl
                                       | Guarded by
 +-------------------------------------v----------------------------------------------+
 |                                SECURITY SUBSYSTEM                                  |
-|  - AES-256 SQLCipher Database Encryption                                           |
+|  - SQLCipher Database Encryption (off by default)                                  |
 |  - Hardware Keystore / Keyring Key Management (flutter_secure_storage)             |
-|  - Asset Integrity Validation (HMAC-SHA256 Manifest Verification)                  |
-|  - In-Memory Key Zeroization & Anti-Tamper Runtime Probes                          |
+|  - Asset Integrity Validation (HMAC-SHA256, not yet wired in)                      |
+|  - In-Memory Key Zeroization                                                       |
 +------------------------------------------------------------------------------------+
 ```
 
@@ -61,10 +78,10 @@ A fully offline multimodal transit and walking routing application built with Fl
 ## Key Components
 
 ### 1. Front-End Subsystem (`lib/presentation/`)
-- **`ITransitMapController`**: Decoupled map abstraction for Google Maps and MapLibre.
+- **`ITransitMapController`**: Decoupled map abstraction with two implementations: Google Maps (`GoogleTransitMapController`) and flutter_map / OpenStreetMap (`OsmTransitMapController`).
 - **Polyline Styling**: Dashed polylines (`PatternItem.dash(20)`, `PatternItem.gap(10)`) for walking legs and solid agency hex-branded vector lines for transit.
 - **Dynamic Bounding Box**: `computeRouteBounds` smoothly centers and fits multi-leg itineraries.
-- **`TransitPersistentBottomSheet`**: 3-state snapping (`0.14` peek, `0.50` mid, `0.95` full) resolving gesture conflicts against the interactive map canvas.
+- **`TransitPersistentBottomSheet`**: 3-state snapping (`0.22` peek, `0.50` mid, `0.95` full) resolving gesture conflicts against the interactive map canvas.
 
 ### 2. Local Engine Subsystem (`lib/local_engine/`)
 - **Pre-bundled SQLite Schema**: Complete GTFS tables (`stops`, `routes`, `trips`, `stop_times`) with R*Tree spatial indexing (`stops_spatial_idx`).
@@ -79,11 +96,11 @@ A fully offline multimodal transit and walking routing application built with Fl
   - Multimodal integration combining walking transfers and scheduled transit legs.
 
 ### 3. Security Subsystem (`lib/security/`)
-- **SQLCipher Encryption**: AES-256-CBC with PBKDF2 (HMAC-SHA512, 256,000 iterations, 4096-byte page size).
+- **SQLCipher Encryption (implemented, not enabled)**: AES-256-CBC with PBKDF2 (HMAC-SHA512, 256,000 iterations, 4096-byte page size). See [Current status](#current-status).
 - **Key Storage**: Hardware-backed Keystore/Keychain via `FlutterSecureStorage`.
 - **Memory Zeroization (`MemoryZeroizer`)**: Cryptographic zeroization of sensitive raw key buffers in memory post-initialization.
-- **Asset Integrity (`AssetIntegrityVerifier`)**: HMAC-SHA256 and constant-time string verification before database unpacking.
-- **Storage Hardening**: Zero internet permissions declared in `AndroidManifest.xml`, `android:allowBackup="false"`, and private app storage isolation.
+- **Asset Integrity (`AssetIntegrityVerifier`)**: HMAC-SHA256 and constant-time string verification before database unpacking. Not called at startup yet.
+- **Storage Hardening**: `android:allowBackup="false"` and private app storage. The manifest does declare `INTERNET`, `ACCESS_NETWORK_STATE` and location permissions.
 
 ---
 
@@ -141,14 +158,17 @@ flutter_transit_app/
 │   │   └── offline_routing_bridge.dart
 │   └── presentation/
 │       ├── bloc/
+│       │   ├── itinerary_filter.dart
 │       │   ├── routing_bloc.dart
 │       │   ├── routing_event.dart
 │       │   └── routing_state.dart
 │       ├── controllers/
 │       │   ├── i_transit_map_controller.dart
-│       │   └── google_transit_map_controller.dart
+│       │   ├── google_transit_map_controller.dart
+│       │   └── osm_transit_map_controller.dart
 │       ├── widgets/
 │       │   ├── persistent_bottom_sheet.dart
+│       │   ├── route_planner_sheet.dart
 │       │   ├── search_header_delegate.dart
 │       │   ├── mode_filter_chips.dart
 │       │   └── itinerary_timeline_view.dart
@@ -162,16 +182,30 @@ flutter_transit_app/
 │   ├── security/
 │   │   ├── integrity_verifier_test.dart
 │   │   └── memory_zeroizer_test.dart
-│   └── presentation/
-│       └── bounds_computation_test.dart
+│   ├── presentation/
+│   │   ├── bounds_computation_test.dart
+│   │   ├── itinerary_filter_test.dart
+│   │   └── ui_review_goldens_test.dart
+│   └── widget_test.dart
 ├── tool/
 │   └── seed_database.dart
+├── web-preview/
+│   └── index.html            # standalone Leaflet demo behind the live preview
+├── legacy_cpp/               # earlier C++ prototype (GTFS parser, graph builder, engine)
+├── docs/ui-review/           # UI review screenshots
+├── web/ and windows/         # other Flutter platform folders
 └── pubspec.yaml
 ```
 
 ---
 
 ## Running and Testing
+
+### 0. Run the App
+```bash
+flutter pub get
+flutter run
+```
 
 ### 1. Run Tests
 ```bash
